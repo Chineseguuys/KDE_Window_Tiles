@@ -235,6 +235,16 @@ Item {
         dragProxy.width = tileItem.width
         dragProxy.height = tileItem.height
         dragProxyIcon.source = t.icon
+        // Let the ghost reuse the tile's extracted icon colour when available.
+        if (tileItem.tileColor !== undefined && tileItem.tileColor.a > 0) {
+            dragProxy.color = Qt.rgba(tileItem.tileColor.r, tileItem.tileColor.g, tileItem.tileColor.b, 0.6)
+            dragProxy.border.color = Qt.rgba(tileItem.tileColor.r, tileItem.tileColor.g, tileItem.tileColor.b, 1)
+        } else {
+            dragProxy.color = Qt.rgba(Kirigami.Theme.highlightColor.r,
+                                      Kirigami.Theme.highlightColor.g,
+                                      Kirigami.Theme.highlightColor.b, 0.35)
+            dragProxy.border.color = Kirigami.Theme.highlightColor
+        }
         dragProxy.visible = true
         // Snap the ghost to the cell under the cursor right away.
         var step = cellSize + gap
