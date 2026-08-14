@@ -96,6 +96,9 @@ PlasmoidItem {
             m = rootModel.modelForRow(0)
 
         allAppsModel = m
+        console.log("WindowTiles: resolveAllApps ->",
+                    m ? ("count=" + m.count) : "NULL",
+                    "rootModel.rows=" + rootModel.count)
     }
 
     Connections {
@@ -264,17 +267,44 @@ PlasmoidItem {
     function launchTile(index) {
         if (index < 0 || index >= tilesModel.count)
             return
+
         var t = tilesModel.get(index)
         var row = root.appRows[t.appId]
+
+        console.log("WindowTiles: launch", JSON.stringify(t.name),
+                    "appId=", JSON.stringify(t.appId),
+                    "cachedRow=", row,
+                    "catalogCount=", root.allAppsModel ? root.allAppsModel.count : -1,
+                    "indexedApps=", Object.keys(root.appRows).length)
+
+        // Fast path: the Repeater-built favouriteId → row index.
+        if (row === undefined || row < 0)
+            row = root.findRowByAppId(t.appId)
+
         if (root.allAppsModel && row !== undefined && row >= 0) {
             var ok = root.allAppsModel.trigger(row, "", null)
-            if (ok)
-                root.expanded = false
+            console.log("WindowTiles: trigger(row=" + row + ") =>", ok)
         } else {
             // The app was probably uninstalled after the tile was added.
-            console.warn("WindowTiles: application not found in catalogue:", t.appId)
-            root.expanded = false
+            console.warn("WindowTiles: application not found in catalogue:", JSON.stringify(t.appId))
         }
+
+        // A tile click always dismisses the launcher, launch succeeded or not.
+        root.expanded = false
+    }
+
+    // Fallback lookup: scan the flat all-apps model for a matching storage id.
+    // Kicker exposes favouriteId at role 259 (Qt::UserRole + 3); verified against
+    // Plasma 6.7's kicker plugin. Only used if the Repeater-built index is stale.
+    function findRowByAppId(appId) {
+        if (!root.allAppsModel || !appId)
+            return -1
+        for (var i = 0; i < root.allAppsModel.count; ++i) {
+            var fid = root.allAppsModel.data(root.allAppsModel.index(i, 0), 259)
+            if (fid === appId)
+                return i
+        }
+        return -1
     }
 
     // ── Init ─────────────────────────────────────────────────────────────

@@ -15,7 +15,10 @@ import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 
 Item {
-    id: popup
+    // NOTE: do NOT name this id "popup" — it collides with the `popup`
+    // property on Tile/AppPicker, and inside a Repeater delegate the binding
+    // `popup: popup` would resolve to the delegate's own (null) property.
+    id: tilePopup
 
     property var plasmoidRoot: null
 
@@ -111,7 +114,7 @@ Item {
                     width: model.cellW * cellSize + (model.cellW - 1) * gap
                     height: model.cellH * cellSize + (model.cellH - 1) * gap
                     tileIndex: index
-                    popup: popup
+                    popup: tilePopup
                 }
             }
 
@@ -187,8 +190,8 @@ Item {
         id: appPicker
         anchors.fill: parent
         z: 90
-        visible: popup.showPicker
-        popup: popup
+        visible: tilePopup.showPicker
+        popup: tilePopup
     }
 
     // ── Drag / drop helpers (called from Tile.qml) ───────────────────────
