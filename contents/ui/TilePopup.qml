@@ -25,6 +25,7 @@ Item {
     property int dragIndex: -1
     property Item draggingTile: null
     property bool showPicker: false
+    property bool dropOk: false
 
     // Exposed so Tile.qml can map drag coordinates into the grid space.
     property alias gridArea: gridArea
@@ -37,10 +38,13 @@ Item {
 
     readonly property int gridWidth: cols * cellSize + (cols - 1) * gap
     readonly property int gridHeight: Math.max(1, (plasmoidRoot ? plasmoidRoot.gridRows : 0)) * (cellSize + gap) - gap
-    readonly property int maxGridHeight: cellSize * 4 + gap * 3
+    // The popup shows at most 6×6 cells; larger boards scroll in both axes.
+    readonly property int maxGridWidth: cellSize * 6 + gap * 5
+    readonly property int maxGridHeight: cellSize * 6 + gap * 5
+    readonly property int viewGridWidth: Math.min(gridWidth, maxGridWidth)
     readonly property int viewGridHeight: Math.min(gridHeight, maxGridHeight)
 
-    readonly property int contentW: gridWidth + 2 * pad
+    readonly property int contentW: viewGridWidth + 2 * pad
     readonly property int contentH: headerHeight + pad + viewGridHeight + pad
 
     // Explicit size + Layout hints so Plasma sizes the popup correctly.
@@ -139,6 +143,19 @@ Item {
                     source: ""
                 }
             }
+
+            // Drop-target outline: green when the snapped cell is free,
+            // red when occupied (the drop will be rejected).
+            Rectangle {
+                id: dropIndicator
+                z: 99
+                visible: dragProxy.visible
+                radius: 6
+                color: "transparent"
+                border.width: 2
+                border.color: dropOk ? Kirigami.Theme.positiveTextColor
+                                     : Kirigami.Theme.negativeTextColor
+            }
         }
     }
 
@@ -195,7 +212,23 @@ Item {
     }
 
     // ── Drag / drop helpers (called from Tile.qml) ───────────────────────
-    function startDrag(index, tileItem) {
+    // The ghost snaps to board cells while dragging; the drop indicator
+    // marks the snapped footprint (green = free, red = occupied).
+    function updateDragIndicator() {
+        if (!dragProxy.visible || dragIndex < 0)
+            return
+        var t = plasmoidRoot.tiles.get(dragIndex)
+        var step = cellSize + gap
+        var col = Math.max(0, Math.min(Math.floor(dragProxy.x / step), cols - t.cellW))
+        var row = Math.max(0, Math.min(Math.floor(dragProxy.y / step), (plasmoidRoot.gridRows || 1) - t.cellH))
+        dropIndicator.x = col * step
+        dropIndicator.y = row * step
+        dropIndicator.width = t.cellW * cellSize + (t.cellW - 1) * gap
+        dropIndicator.height = t.cellH * cellSize + (t.cellH - 1) * gap
+        dropOk = plasmoidRoot.isCellFree(col, row, t.cellW, t.cellH, dragIndex)
+    }
+
+    function startDrag(index, tileItem, gridPos) {
         dragIndex = index
         draggingTile = tileItem
         var t = plasmoidRoot.tiles.get(index)
@@ -203,33 +236,49 @@ Item {
         dragProxy.height = tileItem.height
         dragProxyIcon.source = t.icon
         dragProxy.visible = true
-        var gp = tileItem.mapToItem(gridArea, tileItem.width / 2, tileItem.height / 2)
-        dragProxy.x = gp.x - dragProxy.width / 2
-        dragProxy.y = gp.y - dragProxy.height / 2
+        // Snap the ghost to the cell under the cursor right away.
+        var step = cellSize + gap
+        var col = Math.floor((gridPos.x - dragProxy.width / 2) / step)
+        var row = Math.floor((gridPos.y - dragProxy.height / 2) / step)
+        col = Math.max(0, Math.min(col, cols - t.cellW))
+        row = Math.max(0, Math.min(row, (plasmoidRoot.gridRows || 1) - t.cellH))
+        dragProxy.x = col * step
+        dragProxy.y = row * step
         tileItem.opacity = 0.35
+        updateDragIndicator()
         // Stop the Flickable from stealing the mouse grab while we drag;
         // otherwise the tile's MouseArea gets `canceled` and never sees the move.
         gridScroll.interactive = false
     }
 
     function moveDrag(gridPos) {
-        if (!dragProxy.visible)
+        if (!dragProxy.visible || dragIndex < 0)
             return
-        dragProxy.x = gridPos.x - dragProxy.width / 2
-        dragProxy.y = gridPos.y - dragProxy.height / 2
+        var t = plasmoidRoot.tiles.get(dragIndex)
+        var step = cellSize + gap
+        var col = Math.floor((gridPos.x - dragProxy.width / 2) / step)
+        var row = Math.floor((gridPos.y - dragProxy.height / 2) / step)
+        col = Math.max(0, Math.min(col, cols - t.cellW))
+        row = Math.max(0, Math.min(row, (plasmoidRoot.gridRows || 1) - t.cellH))
+        dragProxy.x = col * step
+        dragProxy.y = row * step
+        updateDragIndicator()
     }
 
     function endDrag(gridPos) {
         gridScroll.interactive = true
         if (draggingTile)
             draggingTile.opacity = 1.0
-        var target = indexAtGridPos(gridPos.x, gridPos.y)
+        var step = cellSize + gap
+        var col = Math.floor(dragProxy.x / step)
+        var row = Math.floor(dragProxy.y / step)
         dragProxy.visible = false
+        dropIndicator.visible = false
         var from = dragIndex
         draggingTile = null
         dragIndex = -1
-        if (target >= 0 && target !== from)
-            plasmoidRoot.moveTile(from, target)
+        if (from >= 0)
+            plasmoidRoot.placeTile(from, col, row)
     }
 
     function cancelDrag() {
@@ -237,21 +286,9 @@ Item {
         if (draggingTile)
             draggingTile.opacity = 1.0
         dragProxy.visible = false
+        dropIndicator.visible = false
         draggingTile = null
         dragIndex = -1
-    }
-
-    // Map a point in gridArea coordinates to the tile index under it (-1 if empty).
-    function indexAtGridPos(x, y) {
-        var col = Math.floor(x / (cellSize + gap))
-        var row = Math.floor(y / (cellSize + gap))
-        for (var i = 0; i < plasmoidRoot.tiles.count; ++i) {
-            var t = plasmoidRoot.tiles.get(i)
-            if (col >= t.cellX && col < t.cellX + t.cellW
-                    && row >= t.cellY && row < t.cellY + t.cellH)
-                return i
-        }
-        return -1
     }
 
     // ── Tile actions (forward to the model) ──────────────────────────────

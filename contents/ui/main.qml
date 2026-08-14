@@ -30,19 +30,22 @@ PlasmoidItem {
     //   name    – display name
     //   icon    – icon name (resolved at render time, so themes stay in sync)
     //   size    – "small" (1×1) or "medium" (2×2)
-    //   cellX/cellY/cellW/cellH – computed by relayout()
+    //   cellX/cellY – the tile's own board cell (free placement, persisted)
     ListModel {
         id: tilesModel
     }
     property alias tiles: tilesModel
 
     // ── Layout metrics (theme-relative) ──────────────────────────────────
-    readonly property int columns: Math.max(2, Number(Plasmoid.configuration.columns) || 3)
+    readonly property int columns: Math.min(20, Math.max(2, Number(Plasmoid.configuration.columns) || 4))
     readonly property int cellSize: Math.round(Kirigami.Units.gridUnit * 5)
     readonly property int gap: Kirigami.Units.smallSpacing
 
-    // Updated by relayout(); read by the popup to size itself.
-    property int gridRows: 0
+    // The tile board is a columns × gridRows grid (both configurable in the
+    // applet settings, up to 20×20). Every tile keeps its own cell position
+    // (free placement) — there is no automatic packing, so dragged tiles stay
+    // exactly where they are dropped.
+    readonly property int gridRows: Math.min(20, Math.max(2, Number(Plasmoid.configuration.rows) || 5))
 
     // ── Application catalogue ────────────────────────────────────────────
     // A raw Kicker.AppsModel with an empty entryPath enumerates the top-level
@@ -130,7 +133,8 @@ PlasmoidItem {
         var arr = []
         for (var i = 0; i < tilesModel.count; ++i) {
             var t = tilesModel.get(i)
-            arr.push({ id: t.appId, name: t.name, icon: t.icon, size: t.size })
+            arr.push({ id: t.appId, name: t.name, icon: t.icon, size: t.size,
+                       x: t.cellX, y: t.cellY })
         }
         Plasmoid.configuration.tilesJson = JSON.stringify(arr)
         if (typeof Plasmoid.configuration.writeConfig === "function")
@@ -147,67 +151,93 @@ PlasmoidItem {
         } catch (e) {
             arr = []
         }
+
+        // Pass 1: append with persisted positions (-1 when missing, e.g. old data).
         for (var i = 0; i < arr.length; ++i) {
             var t = arr[i]
+            var size = t.size === "medium" ? "medium" : "small"
+            var w = size === "medium" ? 2 : 1
             tilesModel.append({
                 appId: String(t.id || ""),
                 name: String(t.name || ""),
                 icon: String(t.icon || ""),
-                size: t.size === "medium" ? "medium" : "small",
-                cellX: 0, cellY: 0, cellW: 1, cellH: 1
+                size: size,
+                cellX: typeof t.x === "number" ? t.x : -1,
+                cellY: typeof t.y === "number" ? t.y : -1,
+                cellW: w, cellH: w
             })
         }
-        relayout()
+
+        // Pass 2: give free cells to tiles without a persisted position,
+        // then clamp everything into the board.
+        for (var j = 0; j < tilesModel.count; ++j) {
+            var entry = tilesModel.get(j)
+            if (entry.cellX < 0 || entry.cellY < 0) {
+                var pos = findFreeCell(entry.cellW, entry.cellH, j)
+                tilesModel.setProperty(j, "cellX", pos ? pos.x : 0)
+                tilesModel.setProperty(j, "cellY", pos ? pos.y : 0)
+            }
+        }
+        normalizePositions()
     }
 
-    // ── Packing layout ───────────────────────────────────────────────────
-    // Flow-pack tiles left-to-right, top-to-bottom into `columns` columns,
-    // using a sparse occupancy grid so 2×2 "medium" tiles skip occupied cells.
-    function relayout() {
-        var cols = root.columns
-        var occ = {}
-        var rows = 0
+    // ── Free-placement helpers ───────────────────────────────────────────
+    // Refresh derived cellW/cellH from size and clamp positions into the board.
+    function normalizePositions() {
         for (var i = 0; i < tilesModel.count; ++i) {
             var medium = tilesModel.get(i).size === "medium"
             var w = medium ? 2 : 1
-            var h = medium ? 2 : 1
-            if (w > cols)
-                w = cols
-
-            var placed = false, r = 0, c = 0
-            for (r = 0; !placed; ++r) {
-                for (c = 0; c + w <= cols; ++c) {
-                    var fits = true
-                    for (var rr = r; rr < r + h && fits; ++rr)
-                        for (var cc = c; cc < c + w && fits; ++cc)
-                            if (occ[rr + ":" + cc]) { fits = false; break }
-                    if (fits) { placed = true; break }
-                }
-                if (placed)
-                    break
-            }
-
-            for (var rr2 = r; rr2 < r + h; ++rr2)
-                for (var cc2 = c; cc2 < c + w; ++cc2)
-                    occ[rr2 + ":" + cc2] = true
-
-            tilesModel.setProperty(i, "cellX", c)
-            tilesModel.setProperty(i, "cellY", r)
             tilesModel.setProperty(i, "cellW", w)
-            tilesModel.setProperty(i, "cellH", h)
-            rows = Math.max(rows, r + h)
+            tilesModel.setProperty(i, "cellH", w)
+            tilesModel.setProperty(i, "cellX",
+                Math.max(0, Math.min(tilesModel.get(i).cellX, root.columns - w)))
+            tilesModel.setProperty(i, "cellY",
+                Math.max(0, Math.min(tilesModel.get(i).cellY, root.gridRows - w)))
         }
-        root.gridRows = rows
+    }
+
+    // Axis-aligned rectangle overlap test; ignoreIndex is skipped (the tile
+    // being dragged or resized must not block itself).
+    function overlapsCell(cx, cy, w, h, ignoreIndex) {
+        for (var i = 0; i < tilesModel.count; ++i) {
+            if (i === ignoreIndex)
+                continue
+            var t = tilesModel.get(i)
+            if (cx < t.cellX + t.cellW && cx + w > t.cellX
+                    && cy < t.cellY + t.cellH && cy + h > t.cellY)
+                return true
+        }
+        return false
+    }
+
+    function isCellFree(cx, cy, w, h, ignoreIndex) {
+        if (cx < 0 || cy < 0 || cx + w > root.columns || cy + h > root.gridRows)
+            return false
+        return !overlapsCell(cx, cy, w, h, ignoreIndex)
+    }
+
+    // First top-left free position for a w×h footprint, or null when full.
+    function findFreeCell(w, h, ignoreIndex) {
+        for (var r = 0; r < root.gridRows; ++r) {
+            for (var c = 0; c + w <= root.columns; ++c) {
+                if (isCellFree(c, r, w, h, ignoreIndex))
+                    return { x: c, y: r }
+            }
+        }
+        return null
     }
 
     // ── Mutations ────────────────────────────────────────────────────────
     function addTile(appId, name, icon, size) {
+        var w = size === "medium" ? 2 : 1
+        var pos = findFreeCell(w, w, -1)
         tilesModel.append({
             appId: appId, name: name, icon: icon || "",
             size: size === "medium" ? "medium" : "small",
-            cellX: 0, cellY: 0, cellW: 1, cellH: 1
+            cellX: pos ? pos.x : 0,
+            cellY: pos ? pos.y : 0,
+            cellW: w, cellH: w
         })
-        relayout()
         persist()
     }
 
@@ -215,51 +245,51 @@ PlasmoidItem {
         if (index < 0 || index >= tilesModel.count)
             return
         tilesModel.remove(index)
-        relayout()
         persist()
     }
 
     function toggleTileSize(index) {
         if (index < 0 || index >= tilesModel.count)
             return
-        var cur = tilesModel.get(index).size
-        tilesModel.setProperty(index, "size", cur === "medium" ? "small" : "medium")
-        relayout()
+        var t = tilesModel.get(index)
+        var newSize = t.size === "medium" ? "small" : "medium"
+        var w = newSize === "medium" ? 2 : 1
+        var cx = Math.min(t.cellX, root.columns - w)
+        var cy = Math.min(t.cellY, root.gridRows - w)
+        if (!isCellFree(cx, cy, w, w, index)) {
+            // No room at the current spot — fall back to any free cell.
+            var pos = findFreeCell(w, w, index)
+            if (!pos)
+                return   // board is full for this size: keep as-is
+            cx = pos.x
+            cy = pos.y
+        }
+        tilesModel.setProperty(index, "size", newSize)
+        tilesModel.setProperty(index, "cellW", w)
+        tilesModel.setProperty(index, "cellH", w)
+        tilesModel.setProperty(index, "cellX", cx)
+        tilesModel.setProperty(index, "cellY", cy)
         persist()
     }
 
-    function moveTile(from, to) {
-        if (from === to || from < 0 || from >= tilesModel.count)
+    // Drop a tile at the given board cell. The move is rejected (the tile
+    // keeps its old spot) when the target is occupied or out of bounds.
+    function placeTile(index, cellX, cellY) {
+        if (index < 0 || index >= tilesModel.count)
             return
-        var arr = []
-        for (var i = 0; i < tilesModel.count; ++i) {
-            var t = tilesModel.get(i)
-            arr.push({ appId: t.appId, name: t.name, icon: t.icon, size: t.size })
-        }
-        var item = arr.splice(from, 1)[0]
-        var dest = to
-        if (from < to)
-            dest = to - 1
-        dest = Math.max(0, Math.min(arr.length, dest))
-        arr.splice(dest, 0, item)
-        rebuildFromArray(arr)
+        var t = tilesModel.get(index)
+        var w = t.cellW, h = t.cellH
+        cellX = Math.max(0, Math.min(cellX, root.columns - w))
+        cellY = Math.max(0, Math.min(cellY, root.gridRows - h))
+        if (!isCellFree(cellX, cellY, w, h, index))
+            return
+        tilesModel.setProperty(index, "cellX", cellX)
+        tilesModel.setProperty(index, "cellY", cellY)
         persist()
-    }
-
-    function rebuildFromArray(arr) {
-        tilesModel.clear()
-        for (var i = 0; i < arr.length; ++i) {
-            tilesModel.append({
-                appId: arr[i].appId, name: arr[i].name, icon: arr[i].icon,
-                size: arr[i].size, cellX: 0, cellY: 0, cellW: 1, cellH: 1
-            })
-        }
-        relayout()
     }
 
     function clearTiles() {
         tilesModel.clear()
-        relayout()
         persist()
     }
 
@@ -311,6 +341,13 @@ PlasmoidItem {
     Component.onCompleted: {
         loadTiles()
         resolveAllApps()
+    }
+
+    // Re-clamp tile positions when the board size is changed in the settings.
+    Connections {
+        target: Plasmoid.configuration
+        function onColumnsChanged() { root.normalizePositions() }
+        function onRowsChanged() { root.normalizePositions() }
     }
 
     hideOnWindowDeactivate: true

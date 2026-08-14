@@ -140,7 +140,8 @@ Item {
                 dragging = true
                 tileRoot.pressed = false
                 if (popup)
-                    popup.startDrag(tileIndex, tileRoot)
+                    popup.startDrag(tileIndex, tileRoot,
+                                    mapToItem(popup.gridArea, mouse.x, mouse.y))
             }
         }
 

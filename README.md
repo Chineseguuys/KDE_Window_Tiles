@@ -47,8 +47,10 @@ systemctl --user restart plasma-plasmashell.service
 
 1. 点击面板上的开始图标，弹出磁贴窗口。
 2. 点击右上角 **“添加磁贴”**，在搜索框里查找应用，点击即可加入（默认标准大小）。
-3. 右键磁贴可 **调整为中等大小 / 标准大小**，或 **移除**。
-4. **长按左键** 拖动磁贴到目标位置松手即可重排；所有修改自动保存。
+3. **悬停磁贴**，右上角出现两个小按钮：**放大/缩小**（标准 ↔ 中等，中等占 2×2 四格）、**×**（移除）；
+   右键磁贴也有同样的大小/移除菜单。
+4. **长按左键约 0.5 秒** 拖动磁贴：幽灵磁贴按格子吸附移动，目标格会显示绿框（可放置）或红框（被占用）；
+   松手后磁贴**留在松手的位置**（自由放置，允许留空），所有修改自动保存。
 
 ## 实现要点 / 技术选型
 
@@ -57,15 +59,16 @@ systemctl --user restart plasma-plasmashell.service
 - **应用枚举与启动**：使用 Plasma 自带的 `org.kde.plasma.private.kicker` `Kicker.RootModel`
   （`showAllApps: true`），再通过 `rootModel.modelForRow(0)` 取到扁平的“全部应用”子模型——
   这是枚举**所有**已安装应用的正确方式（直接 `Kicker.AppsModel` 只会列出顶层分类，不含应用本身）。
-  每个应用条目提供 `display`（名称）、`decoration`（图标名）、`favoriteId`（稳定的 `app:` 前缀存储 id）。
+  每个应用条目提供 `display`（名称）、`decoration`（图标名）、`favoriteId`（稳定的存储 id）。
   启动走子模型的 `trigger(row, "", null)`。
 - **图标渲染**：`Kirigami.Icon`，保存图标**名称**而非位图，主题切换后自动跟随。
-- **可变尺寸网格**：自定义“流式占位”布局（`relayout()`），3 列、中等磁贴跨 2×2 单元，
-  用稀疏占用表解决跨行占位问题。
-- **长按拖拽**：`MouseArea.onPressAndHold` 触发，浮动幽灵磁贴跟随光标，
-  松开时按命中单元换算目标下标后 `moveTile()` 重排；单击与拖拽通过
-  `longPressed/dragging` 标志区分。
-- **持久化**：磁贴列表序列化为 JSON 字符串写入 `Plasmoid.configuration.tilesJson`
+- **自由放置网格**：棋盘默认 **4 列 × 5 行**（可在插件设置里改为 2–8 列 × 2–8 行），
+  每个磁贴保存自己的格子坐标（`cellX/cellY`），标准大小占 1×1、中等大小占 2×2。
+  不做自动排布，磁贴停在松手的位置，允许留空；超过 6 行的棋盘自动滚动。
+- **长按拖拽**：`MouseArea.onPressAndHold` 触发（并用独立 `Timer` 兜底判断“长按”，避免微动导致
+  误判成点击而误启动）；幽灵磁贴按格子吸附，绿/红框提示目标格是否可放置；
+  松手时 `placeTile()` 校验占用后落位。拖拽期间禁用 `Flickable.interactive`，防止滚动抢走鼠标事件。
+- **持久化**：磁贴列表（含格子坐标）序列化为 JSON 字符串写入 `Plasmoid.configuration.tilesJson`
   并调用 `writeConfig()`；启动时 `loadTiles()` 反序列化还原。
 
 ## 可行性结论

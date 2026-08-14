@@ -6,15 +6,20 @@
   <kcfgfile name=""/>
 
   <group name="General">
-    <!-- The tile layout, serialized as a JSON array of {id,name,icon,size}. -->
+    <!-- The tile layout, serialized as a JSON array of {id,name,icon,size,x,y}. -->
     <entry name="tilesJson" type="String">
       <default>[]</default>
     </entry>
-    <!-- Number of standard tile columns in the popup grid. -->
+    <!-- Board size: columns × rows of standard (1×1) tile cells. -->
     <entry name="columns" type="Int">
-      <default>3</default>
+      <default>4</default>
       <min>2</min>
-      <max>6</max>
+      <max>20</max>
+    </entry>
+    <entry name="rows" type="Int">
+      <default>5</default>
+      <min>2</min>
+      <max>20</max>
     </entry>
   </group>
 </kcfg>
