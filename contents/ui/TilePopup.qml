@@ -207,6 +207,9 @@ Item {
         dragProxy.x = gp.x - dragProxy.width / 2
         dragProxy.y = gp.y - dragProxy.height / 2
         tileItem.opacity = 0.35
+        // Stop the Flickable from stealing the mouse grab while we drag;
+        // otherwise the tile's MouseArea gets `canceled` and never sees the move.
+        gridScroll.interactive = false
     }
 
     function moveDrag(gridPos) {
@@ -217,6 +220,7 @@ Item {
     }
 
     function endDrag(gridPos) {
+        gridScroll.interactive = true
         if (draggingTile)
             draggingTile.opacity = 1.0
         var target = indexAtGridPos(gridPos.x, gridPos.y)
@@ -229,6 +233,7 @@ Item {
     }
 
     function cancelDrag() {
+        gridScroll.interactive = true
         if (draggingTile)
             draggingTile.opacity = 1.0
         dragProxy.visible = false
@@ -252,6 +257,14 @@ Item {
     // ── Tile actions (forward to the model) ──────────────────────────────
     function launchTile(index) {
         plasmoidRoot.launchTile(index)
+    }
+
+    function toggleTileSize(index) {
+        plasmoidRoot.toggleTileSize(index)
+    }
+
+    function removeTile(index) {
+        plasmoidRoot.removeTile(index)
     }
 
     function openTileMenu(index) {

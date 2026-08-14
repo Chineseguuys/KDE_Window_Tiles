@@ -107,6 +107,20 @@ Item {
         property bool longPressed: false
         property bool dragging: false
 
+        // Independent hold detector. MouseArea's pressAndHold signal is
+        // silently cancelled when the mouse wanders a few pixels during the
+        // hold, which would leave longPressed false and turn the release into
+        // an accidental launch. This timer fires regardless of small moves.
+        Timer {
+            id: holdTimer
+            interval: mouseArea.pressAndHoldInterval
+            repeat: false
+            onTriggered: {
+                mouseArea.longPressed = true
+                tileRoot.pressed = false   // drop the press highlight
+            }
+        }
+
         onEntered: tileRoot.hovered = true
         onExited: tileRoot.hovered = false
 
@@ -116,6 +130,7 @@ Item {
                 dragging = false
                 tileRoot.pressed = true
                 flashAnim.restart()
+                holdTimer.start()
             }
         }
 
@@ -137,6 +152,7 @@ Item {
         onReleased: function(mouse) {
             if (mouse.button === Qt.LeftButton) {
                 tileRoot.pressed = false
+                holdTimer.stop()
                 if (dragging) {
                     if (popup)
                         popup.endDrag(mapToItem(popup.gridArea, mouse.x, mouse.y))
@@ -144,6 +160,8 @@ Item {
                     if (popup)
                         popup.launchTile(tileIndex)
                 }
+                // else: held too long without a drag — the press was
+                // cancelled by movement, so swallow the click (no launch).
                 longPressed = false
                 dragging = false
             }
@@ -151,6 +169,7 @@ Item {
 
         onCanceled: {
             tileRoot.pressed = false
+            holdTimer.stop()
             if (dragging && popup)
                 popup.cancelDrag()
             longPressed = false
@@ -160,6 +179,56 @@ Item {
         onClicked: function(mouse) {
             if (mouse.button === Qt.RightButton && popup)
                 popup.openTileMenu(tileIndex)
+        }
+    }
+
+    // ── Hover action buttons (resize / remove) ───────────────────────────
+    // Declared after the MouseArea so they sit on top and receive their own
+    // clicks without launching the tile. They are not hover-enabled, so the
+    // main MouseArea keeps tracking hover and `hovered` stays true over them.
+    Item {
+        id: actions
+        visible: hovered && !pressed && !mouseArea.dragging
+        anchors { top: parent.top; right: parent.right; topMargin: 4; rightMargin: 4 }
+        width: removeBtn.width + resizeBtn.width + 4
+        height: 20
+
+        Rectangle {
+            id: removeBtn
+            anchors { left: parent.left; top: parent.top }
+            width: 20; height: 20
+            radius: 10
+            color: Qt.rgba(0, 0, 0, 0.45)
+            Kirigami.Icon {
+                anchors.centerIn: parent
+                width: 13; height: 13
+                source: "edit-delete-remove"
+                color: "white"
+            }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: { if (popup) popup.removeTile(tileIndex) }
+            }
+        }
+
+        Rectangle {
+            id: resizeBtn
+            anchors { left: removeBtn.right; leftMargin: 4; top: parent.top }
+            width: 20; height: 20
+            radius: 10
+            color: Qt.rgba(0, 0, 0, 0.45)
+            Kirigami.Icon {
+                anchors.centerIn: parent
+                width: 13; height: 13
+                source: isMedium ? "zoom-out" : "zoom-in"
+                color: "white"
+            }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: { if (popup) popup.toggleTileSize(tileIndex) }
+            }
         }
     }
 }
