@@ -10,6 +10,11 @@
     <entry name="tilesJson" type="String">
       <default>[]</default>
     </entry>
+    <!-- Group headers, serialized as a JSON array of {name,x,y}. Each header
+         occupies groupWidth(3) × 1 cells on the board. -->
+    <entry name="groupsJson" type="String">
+      <default>[]</default>
+    </entry>
     <!-- Board size: columns × rows of standard (1×1) tile cells. -->
     <entry name="columns" type="Int">
       <default>4</default>

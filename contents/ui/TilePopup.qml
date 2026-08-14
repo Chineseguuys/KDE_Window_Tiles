@@ -23,6 +23,7 @@ Item {
     property var plasmoidRoot: null
 
     property int dragIndex: -1
+    property bool dragIsGroup: false
     property Item draggingTile: null
     property bool showPicker: false
     property bool dropOk: false
@@ -78,6 +79,15 @@ Item {
         Item { Layout.fillWidth: true }
 
         PlasmaComponents.Button {
+            text: "添加分组"
+            icon.name: "view-list-text"
+            onClicked: {
+                if (plasmoidRoot)
+                    plasmoidRoot.addGroup()
+            }
+        }
+
+        PlasmaComponents.Button {
             text: "添加磁贴"
             icon.name: "list-add"
             onClicked: {
@@ -110,6 +120,20 @@ Item {
             width: gridWidth
             height: gridHeight
 
+            // Group headers first, so tiles stack above them if they ever
+            // overlap (occupancy normally prevents that).
+            Repeater {
+                model: plasmoidRoot.groups
+                delegate: GroupLabel {
+                    x: model.cellX * (cellSize + gap)
+                    y: model.cellY * (cellSize + gap)
+                    width: model.cellW * cellSize + (model.cellW - 1) * gap
+                    height: model.cellH * cellSize + (model.cellH - 1) * gap
+                    groupIndex: index
+                    popup: tilePopup
+                }
+            }
+
             Repeater {
                 model: plasmoidRoot.tiles
                 delegate: Tile {
@@ -141,6 +165,23 @@ Item {
                     width: Math.min(parent.width, parent.height) * 0.55
                     height: width
                     source: ""
+                }
+
+                // Shown instead of the icon while dragging a group header.
+                PlasmaComponents.Label {
+                    id: dragProxyText
+                    anchors {
+                        left: parent.left
+                        right: parent.right
+                        top: parent.top
+                        leftMargin: 6
+                        rightMargin: 6
+                    }
+                    visible: false
+                    text: ""
+                    color: Kirigami.Theme.textColor
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
                 }
             }
 
@@ -211,30 +252,49 @@ Item {
         popup: tilePopup
     }
 
-    // ── Drag / drop helpers (called from Tile.qml) ───────────────────────
+    // ── Drag / drop helpers (called from Tile.qml / GroupLabel.qml) ───────
     // The ghost snaps to board cells while dragging; the drop indicator
     // marks the snapped footprint (green = free, red = occupied).
+
+    // Footprint (in cells) of whatever is currently being dragged.
+    function dragCellSize() {
+        if (dragIsGroup && plasmoidRoot && dragIndex >= 0
+                && dragIndex < plasmoidRoot.groups.count)
+            return { w: plasmoidRoot.groups.get(dragIndex).cellW,
+                     h: plasmoidRoot.groups.get(dragIndex).cellH }
+        if (!dragIsGroup && plasmoidRoot && dragIndex >= 0
+                && dragIndex < plasmoidRoot.tiles.count)
+            return { w: plasmoidRoot.tiles.get(dragIndex).cellW,
+                     h: plasmoidRoot.tiles.get(dragIndex).cellH }
+        return { w: 1, h: 1 }
+    }
+
     function updateDragIndicator() {
         if (!dragProxy.visible || dragIndex < 0)
             return
-        var t = plasmoidRoot.tiles.get(dragIndex)
+        var d = dragCellSize()
         var step = cellSize + gap
-        var col = Math.max(0, Math.min(Math.floor(dragProxy.x / step), cols - t.cellW))
-        var row = Math.max(0, Math.min(Math.floor(dragProxy.y / step), (plasmoidRoot.gridRows || 1) - t.cellH))
+        var col = Math.max(0, Math.min(Math.floor(dragProxy.x / step), cols - d.w))
+        var row = Math.max(0, Math.min(Math.floor(dragProxy.y / step), (plasmoidRoot.gridRows || 1) - d.h))
         dropIndicator.x = col * step
         dropIndicator.y = row * step
-        dropIndicator.width = t.cellW * cellSize + (t.cellW - 1) * gap
-        dropIndicator.height = t.cellH * cellSize + (t.cellH - 1) * gap
-        dropOk = plasmoidRoot.isCellFree(col, row, t.cellW, t.cellH, dragIndex)
+        dropIndicator.width = d.w * cellSize + (d.w - 1) * gap
+        dropIndicator.height = d.h * cellSize + (d.h - 1) * gap
+        dropOk = dragIsGroup
+            ? plasmoidRoot.isCellFree(col, row, d.w, d.h, -1, dragIndex)
+            : plasmoidRoot.isCellFree(col, row, d.w, d.h, dragIndex, -1)
     }
 
     function startDrag(index, tileItem, gridPos) {
         dragIndex = index
+        dragIsGroup = false
         draggingTile = tileItem
         var t = plasmoidRoot.tiles.get(index)
         dragProxy.width = tileItem.width
         dragProxy.height = tileItem.height
         dragProxyIcon.source = t.icon
+        dragProxyIcon.visible = true
+        dragProxyText.visible = false
         // Let the ghost reuse the tile's extracted icon colour when available.
         if (tileItem.tileColor !== undefined && tileItem.tileColor.a > 0) {
             dragProxy.color = Qt.rgba(tileItem.tileColor.r, tileItem.tileColor.g, tileItem.tileColor.b, 0.6)
@@ -246,32 +306,50 @@ Item {
             dragProxy.border.color = Kirigami.Theme.highlightColor
         }
         dragProxy.visible = true
-        // Snap the ghost to the cell under the cursor right away.
-        var step = cellSize + gap
-        var col = Math.floor((gridPos.x - dragProxy.width / 2) / step)
-        var row = Math.floor((gridPos.y - dragProxy.height / 2) / step)
-        col = Math.max(0, Math.min(col, cols - t.cellW))
-        row = Math.max(0, Math.min(row, (plasmoidRoot.gridRows || 1) - t.cellH))
-        dragProxy.x = col * step
-        dragProxy.y = row * step
+        snapGhostToCursor(gridPos, t.cellW, t.cellH)
         tileItem.opacity = 0.35
         updateDragIndicator()
         // Stop the Flickable from stealing the mouse grab while we drag;
-        // otherwise the tile's MouseArea gets `canceled` and never sees the move.
+        // otherwise the MouseArea gets `canceled` and never sees the move.
         gridScroll.interactive = false
+    }
+
+    function startGroupDrag(index, groupItem, gridPos) {
+        dragIndex = index
+        dragIsGroup = true
+        draggingTile = groupItem
+        var g = plasmoidRoot.groups.get(index)
+        dragProxy.width = groupItem.width
+        dragProxy.height = groupItem.height
+        dragProxyIcon.visible = false
+        dragProxyText.text = g.name
+        dragProxyText.visible = true
+        dragProxy.color = Qt.rgba(Kirigami.Theme.textColor.r,
+                                  Kirigami.Theme.textColor.g,
+                                  Kirigami.Theme.textColor.b, 0.16)
+        dragProxy.border.color = Kirigami.Theme.highlightColor
+        dragProxy.visible = true
+        snapGhostToCursor(gridPos, g.cellW, g.cellH)
+        groupItem.opacity = 0.35
+        updateDragIndicator()
+        gridScroll.interactive = false
+    }
+
+    function snapGhostToCursor(gridPos, wCells, hCells) {
+        var step = cellSize + gap
+        var col = Math.floor((gridPos.x - dragProxy.width / 2) / step)
+        var row = Math.floor((gridPos.y - dragProxy.height / 2) / step)
+        col = Math.max(0, Math.min(col, cols - wCells))
+        row = Math.max(0, Math.min(row, (plasmoidRoot.gridRows || 1) - hCells))
+        dragProxy.x = col * step
+        dragProxy.y = row * step
     }
 
     function moveDrag(gridPos) {
         if (!dragProxy.visible || dragIndex < 0)
             return
-        var t = plasmoidRoot.tiles.get(dragIndex)
-        var step = cellSize + gap
-        var col = Math.floor((gridPos.x - dragProxy.width / 2) / step)
-        var row = Math.floor((gridPos.y - dragProxy.height / 2) / step)
-        col = Math.max(0, Math.min(col, cols - t.cellW))
-        row = Math.max(0, Math.min(row, (plasmoidRoot.gridRows || 1) - t.cellH))
-        dragProxy.x = col * step
-        dragProxy.y = row * step
+        var d = dragCellSize()
+        snapGhostToCursor(gridPos, d.w, d.h)
         updateDragIndicator()
     }
 
@@ -283,12 +361,20 @@ Item {
         var col = Math.floor(dragProxy.x / step)
         var row = Math.floor(dragProxy.y / step)
         dragProxy.visible = false
+        dragProxyText.visible = false
+        dragProxyIcon.visible = true
         dropIndicator.visible = false
         var from = dragIndex
+        var wasGroup = dragIsGroup
         draggingTile = null
         dragIndex = -1
-        if (from >= 0)
-            plasmoidRoot.placeTile(from, col, row)
+        dragIsGroup = false
+        if (from >= 0) {
+            if (wasGroup)
+                plasmoidRoot.placeGroup(from, col, row)
+            else
+                plasmoidRoot.placeTile(from, col, row)
+        }
     }
 
     function cancelDrag() {
@@ -296,9 +382,12 @@ Item {
         if (draggingTile)
             draggingTile.opacity = 1.0
         dragProxy.visible = false
+        dragProxyText.visible = false
+        dragProxyIcon.visible = true
         dropIndicator.visible = false
         draggingTile = null
         dragIndex = -1
+        dragIsGroup = false
     }
 
     // ── Tile actions (forward to the model) ──────────────────────────────
@@ -317,6 +406,19 @@ Item {
     function openTileMenu(index) {
         tileMenu.targetIndex = index
         tileMenu.popup()
+    }
+
+    // ── Group actions (forward to the model) ─────────────────────────────
+    function addGroup() {
+        plasmoidRoot.addGroup()
+    }
+
+    function renameGroup(index, name) {
+        plasmoidRoot.renameGroup(index, name)
+    }
+
+    function removeGroup(index) {
+        plasmoidRoot.removeGroup(index)
     }
 
     // ── App picker action ────────────────────────────────────────────────

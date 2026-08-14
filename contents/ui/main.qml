@@ -36,6 +36,15 @@ PlasmoidItem {
     }
     property alias tiles: tilesModel
 
+    // ── Group headers ────────────────────────────────────────────────────
+    // Roles: name, cellX, cellY, cellW (groupWidth), cellH (1).
+    // A header reserves one full board row so the cell-snap layout stays
+    // intact; the text itself renders in the upper part of that row.
+    ListModel {
+        id: groupsModel
+    }
+    property alias groups: groupsModel
+
     // ── Layout metrics (theme-relative) ──────────────────────────────────
     readonly property int columns: Math.min(20, Math.max(2, Number(Plasmoid.configuration.columns) || 4))
     readonly property int cellSize: Math.round(Kirigami.Units.gridUnit * 5)
@@ -46,6 +55,9 @@ PlasmoidItem {
     // (free placement) — there is no automatic packing, so dragged tiles stay
     // exactly where they are dropped.
     readonly property int gridRows: Math.min(20, Math.max(2, Number(Plasmoid.configuration.rows) || 5))
+
+    // Group headers span three standard tile widths (clamped to the board).
+    readonly property int groupWidth: Math.min(3, columns)
 
     // ── Application catalogue ────────────────────────────────────────────
     // A raw Kicker.AppsModel with an empty entryPath enumerates the top-level
@@ -137,22 +149,45 @@ PlasmoidItem {
                        x: t.cellX, y: t.cellY })
         }
         Plasmoid.configuration.tilesJson = JSON.stringify(arr)
+
+        var garr = []
+        for (var j = 0; j < groupsModel.count; ++j) {
+            var g = groupsModel.get(j)
+            garr.push({ name: g.name, x: g.cellX, y: g.cellY })
+        }
+        Plasmoid.configuration.groupsJson = JSON.stringify(garr)
+
         if (typeof Plasmoid.configuration.writeConfig === "function")
             Plasmoid.configuration.writeConfig()
     }
 
     function loadTiles() {
         tilesModel.clear()
-        var arr = []
+        groupsModel.clear()
+
+        var arr = [], garr = []
         try {
             var parsed = JSON.parse(Plasmoid.configuration.tilesJson || "[]")
             if (Array.isArray(parsed))
                 arr = parsed
-        } catch (e) {
-            arr = []
-        }
+        } catch (e) { arr = [] }
+        try {
+            var parsedG = JSON.parse(Plasmoid.configuration.groupsJson || "[]")
+            if (Array.isArray(parsedG))
+                garr = parsedG
+        } catch (e) { garr = [] }
 
-        // Pass 1: append with persisted positions (-1 when missing, e.g. old data).
+        // Groups first, with their persisted positions (-1 when missing).
+        for (var gi = 0; gi < garr.length; ++gi) {
+            var g = garr[gi]
+            groupsModel.append({
+                name: String(g.name || "分组"),
+                cellX: typeof g.x === "number" ? g.x : -1,
+                cellY: typeof g.y === "number" ? g.y : -1,
+                cellW: root.groupWidth, cellH: 1
+            })
+        }
+        // Then tiles with persisted positions (-1 when missing, e.g. old data).
         for (var i = 0; i < arr.length; ++i) {
             var t = arr[i]
             var size = t.size === "medium" ? "medium" : "small"
@@ -168,12 +203,19 @@ PlasmoidItem {
             })
         }
 
-        // Pass 2: give free cells to tiles without a persisted position,
-        // then clamp everything into the board.
+        // Give free cells to entries without a persisted position, then clamp.
+        for (var gj = 0; gj < groupsModel.count; ++gj) {
+            var ge = groupsModel.get(gj)
+            if (ge.cellX < 0 || ge.cellY < 0) {
+                var gp = findFreeCell(root.groupWidth, 1, -1, gj)
+                groupsModel.setProperty(gj, "cellX", gp ? gp.x : 0)
+                groupsModel.setProperty(gj, "cellY", gp ? gp.y : 0)
+            }
+        }
         for (var j = 0; j < tilesModel.count; ++j) {
             var entry = tilesModel.get(j)
             if (entry.cellX < 0 || entry.cellY < 0) {
-                var pos = findFreeCell(entry.cellW, entry.cellH, j)
+                var pos = findFreeCell(entry.cellW, entry.cellH, j, -1)
                 tilesModel.setProperty(j, "cellX", pos ? pos.x : 0)
                 tilesModel.setProperty(j, "cellY", pos ? pos.y : 0)
             }
@@ -194,13 +236,22 @@ PlasmoidItem {
             tilesModel.setProperty(i, "cellY",
                 Math.max(0, Math.min(tilesModel.get(i).cellY, root.gridRows - w)))
         }
+        for (var g = 0; g < groupsModel.count; ++g) {
+            var gr = groupsModel.get(g)
+            groupsModel.setProperty(g, "cellW", root.groupWidth)
+            groupsModel.setProperty(g, "cellH", 1)
+            groupsModel.setProperty(g, "cellX",
+                Math.max(0, Math.min(gr.cellX, root.columns - root.groupWidth)))
+            groupsModel.setProperty(g, "cellY",
+                Math.max(0, Math.min(gr.cellY, root.gridRows - 1)))
+        }
     }
 
-    // Axis-aligned rectangle overlap test; ignoreIndex is skipped (the tile
-    // being dragged or resized must not block itself).
-    function overlapsCell(cx, cy, w, h, ignoreIndex) {
+    // Axis-aligned rectangle overlap tests; the ignore indices are the
+    // entries being dragged/resized, which must not block themselves.
+    function tileOverlaps(cx, cy, w, h, ignoreTile) {
         for (var i = 0; i < tilesModel.count; ++i) {
-            if (i === ignoreIndex)
+            if (i === ignoreTile)
                 continue
             var t = tilesModel.get(i)
             if (cx < t.cellX + t.cellW && cx + w > t.cellX
@@ -210,17 +261,38 @@ PlasmoidItem {
         return false
     }
 
-    function isCellFree(cx, cy, w, h, ignoreIndex) {
+    function groupOverlaps(cx, cy, w, h, ignoreGroup) {
+        for (var i = 0; i < groupsModel.count; ++i) {
+            if (i === ignoreGroup)
+                continue
+            var g = groupsModel.get(i)
+            if (cx < g.cellX + g.cellW && cx + w > g.cellX
+                    && cy < g.cellY + g.cellH && cy + h > g.cellY)
+                return true
+        }
+        return false
+    }
+
+    function isCellFree(cx, cy, w, h, ignoreTile, ignoreGroup) {
+        if (ignoreTile === undefined)
+            ignoreTile = -1
+        if (ignoreGroup === undefined)
+            ignoreGroup = -1
         if (cx < 0 || cy < 0 || cx + w > root.columns || cy + h > root.gridRows)
             return false
-        return !overlapsCell(cx, cy, w, h, ignoreIndex)
+        return !tileOverlaps(cx, cy, w, h, ignoreTile)
+            && !groupOverlaps(cx, cy, w, h, ignoreGroup)
     }
 
     // First top-left free position for a w×h footprint, or null when full.
-    function findFreeCell(w, h, ignoreIndex) {
+    function findFreeCell(w, h, ignoreTile, ignoreGroup) {
+        if (ignoreTile === undefined)
+            ignoreTile = -1
+        if (ignoreGroup === undefined)
+            ignoreGroup = -1
         for (var r = 0; r < root.gridRows; ++r) {
             for (var c = 0; c + w <= root.columns; ++c) {
-                if (isCellFree(c, r, w, h, ignoreIndex))
+                if (isCellFree(c, r, w, h, ignoreTile, ignoreGroup))
                     return { x: c, y: r }
             }
         }
@@ -290,6 +362,47 @@ PlasmoidItem {
 
     function clearTiles() {
         tilesModel.clear()
+        persist()
+    }
+
+    // ── Group mutations ──────────────────────────────────────────────────
+    function addGroup() {
+        var pos = findFreeCell(root.groupWidth, 1, -1, -1)
+        groupsModel.append({
+            name: "分组 " + (groupsModel.count + 1),
+            cellX: pos ? pos.x : 0,
+            cellY: pos ? pos.y : 0,
+            cellW: root.groupWidth, cellH: 1
+        })
+        persist()
+    }
+
+    function renameGroup(index, name) {
+        if (index < 0 || index >= groupsModel.count)
+            return
+        groupsModel.setProperty(index, "name", name)
+        persist()
+    }
+
+    function removeGroup(index) {
+        if (index < 0 || index >= groupsModel.count)
+            return
+        groupsModel.remove(index)
+        persist()
+    }
+
+    // Drop a group header at the given board cell (rejected when occupied).
+    function placeGroup(index, cellX, cellY) {
+        if (index < 0 || index >= groupsModel.count)
+            return
+        var g = groupsModel.get(index)
+        var w = g.cellW, h = g.cellH
+        cellX = Math.max(0, Math.min(cellX, root.columns - w))
+        cellY = Math.max(0, Math.min(cellY, root.gridRows - h))
+        if (!isCellFree(cellX, cellY, w, h, -1, index))
+            return
+        groupsModel.setProperty(index, "cellX", cellX)
+        groupsModel.setProperty(index, "cellY", cellY)
         persist()
     }
 
