@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Id": "org.kde.plasma.windowtiles",
+        "Name": "Window Tiles",
+        "Description": "A Windows-Start-Menu-style live tile launcher for KDE Plasma 6",
+        "Icon": "start-here-kde",
+        "Category": "Utilities",
+        "License": "GPL-3.0-or-later",
+        "Authors": [
+            {
+                "Name": "Window Tiles Contributors"
+            }
+        ],
+        "Version": "0.1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-MainScript": "ui/main.qml"
+}
