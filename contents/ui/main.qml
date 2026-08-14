@@ -221,6 +221,7 @@ PlasmoidItem {
             }
         }
         normalizePositions()
+        sanitizeGroups()
     }
 
     // ── Free-placement helpers ───────────────────────────────────────────
@@ -368,13 +369,44 @@ PlasmoidItem {
     // ── Group mutations ──────────────────────────────────────────────────
     function addGroup() {
         var pos = findFreeCell(root.groupWidth, 1, -1, -1)
+        if (!pos)
+            return false   // no free 3-wide row: reject instead of overlapping
         groupsModel.append({
             name: "分组 " + (groupsModel.count + 1),
-            cellX: pos ? pos.x : 0,
-            cellY: pos ? pos.y : 0,
+            cellX: pos.x,
+            cellY: pos.y,
             cellW: root.groupWidth, cellH: 1
         })
         persist()
+        return true
+    }
+
+    // Keep the "headers never share a row with tiles" invariant. A header row
+    // is rendered as a thin strip, so a header landing on an occupied row
+    // would visually crush the tiles around it. Used after loading legacy
+    // data or clamping on board resize: conflicting headers are moved to a
+    // free row, or dropped when the board has no room.
+    function sanitizeGroups() {
+        for (var i = 0; i < groupsModel.count; ++i) {
+            var g = groupsModel.get(i)
+            var clash = false
+            for (var j = 0; j < tilesModel.count && !clash; ++j) {
+                var t = tilesModel.get(j)
+                if (g.cellX < t.cellX + t.cellW && g.cellX + g.cellW > t.cellX
+                        && g.cellY < t.cellY + t.cellH && g.cellY + g.cellH > t.cellY)
+                    clash = true
+            }
+            if (!clash)
+                continue
+            var pos = findFreeCell(root.groupWidth, 1, -1, i)
+            if (pos) {
+                groupsModel.setProperty(i, "cellX", pos.x)
+                groupsModel.setProperty(i, "cellY", pos.y)
+            } else {
+                groupsModel.remove(i)
+                --i
+            }
+        }
     }
 
     function renameGroup(index, name) {
@@ -459,8 +491,16 @@ PlasmoidItem {
     // Re-clamp tile positions when the board size is changed in the settings.
     Connections {
         target: Plasmoid.configuration
-        function onColumnsChanged() { root.normalizePositions() }
-        function onRowsChanged() { root.normalizePositions() }
+        function onColumnsChanged() {
+            root.normalizePositions()
+            root.sanitizeGroups()
+            root.persist()
+        }
+        function onRowsChanged() {
+            root.normalizePositions()
+            root.sanitizeGroups()
+            root.persist()
+        }
     }
 
     hideOnWindowDeactivate: true

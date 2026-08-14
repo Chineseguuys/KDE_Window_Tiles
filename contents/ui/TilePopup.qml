@@ -37,8 +37,48 @@ Item {
     readonly property int gap: plasmoidRoot ? plasmoidRoot.gap : 6
     readonly property int cols: plasmoidRoot ? plasmoidRoot.columns : 3
 
+    // A group header reserves a THIN strip instead of a full cell row, so the
+    // header text hugs the tiles right below/above it. Rows without a header
+    // stay full height — the board uses variable row heights.
+    readonly property int headerRowHeight: Math.round(Kirigami.Units.gridUnit * 1.6)
+
+    // ── Variable-height board geometry ────────────────────────────────────
+    function rowHeightPx(row) {
+        if (plasmoidRoot) {
+            for (var i = 0; i < plasmoidRoot.groups.count; ++i) {
+                var g = plasmoidRoot.groups.get(i)
+                if (g.cellY === row)
+                    return headerRowHeight
+            }
+        }
+        return cellSize
+    }
+
+    // Pixel Y offset of a board row (sum of the rows above it).
+    function rowTopPx(row) {
+        var y = 0
+        var rows = plasmoidRoot ? plasmoidRoot.gridRows : 0
+        for (var r = 0; r < Math.min(row, rows); ++r)
+            y += rowHeightPx(r) + gap
+        return y
+    }
+
+    // Inverse mapping: the board row containing pixel y.
+    function rowAtY(y) {
+        var acc = 0
+        var rows = plasmoidRoot ? plasmoidRoot.gridRows : 0
+        for (var r = 0; r < rows; ++r) {
+            var h = rowHeightPx(r)
+            if (y < acc + h)
+                return r
+            acc += h + gap
+        }
+        return Math.max(0, rows - 1)
+    }
+
     readonly property int gridWidth: cols * cellSize + (cols - 1) * gap
-    readonly property int gridHeight: Math.max(1, (plasmoidRoot ? plasmoidRoot.gridRows : 0)) * (cellSize + gap) - gap
+    readonly property int gridHeight: Math.max(cellSize,
+        rowTopPx(plasmoidRoot ? plasmoidRoot.gridRows : 0) - gap)
     // The popup shows at most 6×6 cells; larger boards scroll in both axes.
     readonly property int maxGridWidth: cellSize * 6 + gap * 5
     readonly property int maxGridHeight: cellSize * 6 + gap * 5
@@ -121,14 +161,15 @@ Item {
             height: gridHeight
 
             // Group headers first, so tiles stack above them if they ever
-            // overlap (occupancy normally prevents that).
+            // overlap (occupancy normally prevents that). Headers are thin
+            // strips: rowTopPx() accounts for compressed header rows.
             Repeater {
                 model: plasmoidRoot.groups
                 delegate: GroupLabel {
                     x: model.cellX * (cellSize + gap)
-                    y: model.cellY * (cellSize + gap)
+                    y: tilePopup.rowTopPx(model.cellY)
                     width: model.cellW * cellSize + (model.cellW - 1) * gap
-                    height: model.cellH * cellSize + (model.cellH - 1) * gap
+                    height: tilePopup.headerRowHeight
                     groupIndex: index
                     popup: tilePopup
                 }
@@ -138,7 +179,7 @@ Item {
                 model: plasmoidRoot.tiles
                 delegate: Tile {
                     x: model.cellX * (cellSize + gap)
-                    y: model.cellY * (cellSize + gap)
+                    y: tilePopup.rowTopPx(model.cellY)
                     width: model.cellW * cellSize + (model.cellW - 1) * gap
                     height: model.cellH * cellSize + (model.cellH - 1) * gap
                     tileIndex: index
@@ -275,11 +316,12 @@ Item {
         var d = dragCellSize()
         var step = cellSize + gap
         var col = Math.max(0, Math.min(Math.floor(dragProxy.x / step), cols - d.w))
-        var row = Math.max(0, Math.min(Math.floor(dragProxy.y / step), (plasmoidRoot.gridRows || 1) - d.h))
+        var row = Math.max(0, Math.min(rowAtY(dragProxy.y), (plasmoidRoot.gridRows || 1) - d.h))
         dropIndicator.x = col * step
-        dropIndicator.y = row * step
+        dropIndicator.y = rowTopPx(row)
         dropIndicator.width = d.w * cellSize + (d.w - 1) * gap
-        dropIndicator.height = d.h * cellSize + (d.h - 1) * gap
+        dropIndicator.height = dragIsGroup ? headerRowHeight
+                                           : d.h * cellSize + (d.h - 1) * gap
         dropOk = dragIsGroup
             ? plasmoidRoot.isCellFree(col, row, d.w, d.h, -1, dragIndex)
             : plasmoidRoot.isCellFree(col, row, d.w, d.h, dragIndex, -1)
@@ -338,11 +380,11 @@ Item {
     function snapGhostToCursor(gridPos, wCells, hCells) {
         var step = cellSize + gap
         var col = Math.floor((gridPos.x - dragProxy.width / 2) / step)
-        var row = Math.floor((gridPos.y - dragProxy.height / 2) / step)
+        var row = rowAtY(gridPos.y - dragProxy.height / 2)
         col = Math.max(0, Math.min(col, cols - wCells))
         row = Math.max(0, Math.min(row, (plasmoidRoot.gridRows || 1) - hCells))
         dragProxy.x = col * step
-        dragProxy.y = row * step
+        dragProxy.y = rowTopPx(row)
     }
 
     function moveDrag(gridPos) {
@@ -359,7 +401,7 @@ Item {
             draggingTile.opacity = 1.0
         var step = cellSize + gap
         var col = Math.floor(dragProxy.x / step)
-        var row = Math.floor(dragProxy.y / step)
+        var row = rowAtY(dragProxy.y)
         dragProxy.visible = false
         dragProxyText.visible = false
         dragProxyIcon.visible = true

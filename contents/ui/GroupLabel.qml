@@ -33,11 +33,10 @@ Item {
             left: parent.left
             right: parent.right
             top: parent.top
+            bottom: parent.bottom
             leftMargin: 6
             rightMargin: 6
-            topMargin: 4
         }
-        height: Math.round(Kirigami.Units.gridUnit * 1.3)
         text: model.name || ""
         color: Kirigami.Theme.textColor
         opacity: 0.75
@@ -56,11 +55,12 @@ Item {
             left: parent.left
             right: parent.right
             top: parent.top
+            bottom: parent.bottom
             leftMargin: 2
             rightMargin: 2
-            topMargin: 2
         }
         font.pixelSize: Math.round(Kirigami.Theme.defaultFont.pixelSize - 1)
+        verticalAlignment: TextInput.AlignVCenter
         selectByMouse: true
 
         function commit() {
