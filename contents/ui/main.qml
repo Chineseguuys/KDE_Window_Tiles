@@ -207,7 +207,7 @@ PlasmoidItem {
         for (var gj = 0; gj < groupsModel.count; ++gj) {
             var ge = groupsModel.get(gj)
             if (ge.cellX < 0 || ge.cellY < 0) {
-                var gp = findFreeCell(root.groupWidth, 1, -1, gj)
+                var gp = findFreeGroupCell(gj)
                 groupsModel.setProperty(gj, "cellX", gp ? gp.x : 0)
                 groupsModel.setProperty(gj, "cellY", gp ? gp.y : 0)
             }
@@ -215,7 +215,7 @@ PlasmoidItem {
         for (var j = 0; j < tilesModel.count; ++j) {
             var entry = tilesModel.get(j)
             if (entry.cellX < 0 || entry.cellY < 0) {
-                var pos = findFreeCell(entry.cellW, entry.cellH, j, -1)
+                var pos = findFreeTileCell(entry.cellW, entry.cellH, j)
                 tilesModel.setProperty(j, "cellX", pos ? pos.x : 0)
                 tilesModel.setProperty(j, "cellY", pos ? pos.y : 0)
             }
@@ -285,7 +285,95 @@ PlasmoidItem {
             && !groupOverlaps(cx, cy, w, h, ignoreGroup)
     }
 
-    // First top-left free position for a w×h footprint, or null when full.
+    // A group header row is rendered as a thin strip. Therefore the layout
+    // invariant is stronger than simple rectangle overlap: a header and any
+    // tile must never share a row (including a medium tile that spans into
+    // the header row), otherwise the full-height tile is drawn in a compressed
+    // row and overlaps the tiles below.
+    function tileUsesRow(row, ignoreTile) {
+        for (var i = 0; i < tilesModel.count; ++i) {
+            if (i === ignoreTile)
+                continue
+            var t = tilesModel.get(i)
+            if (t.cellX < 0 || t.cellY < 0)
+                continue
+            if (t.cellY <= row && row < t.cellY + t.cellH)
+                return true
+        }
+        return false
+    }
+
+    function groupUsesRow(row, ignoreGroup) {
+        for (var i = 0; i < groupsModel.count; ++i) {
+            if (i === ignoreGroup)
+                continue
+            var g = groupsModel.get(i)
+            if (g.cellX < 0 || g.cellY < 0)
+                continue
+            if (g.cellY === row)
+                return true
+        }
+        return false
+    }
+
+    // Placement check for tiles: no group may exist on any row touched by
+    // the tile, because every group row is rendered at headerRowHeight.
+    function isCellFreeForTile(cx, cy, w, h, ignoreTile) {
+        if (ignoreTile === undefined)
+            ignoreTile = -1
+        if (!isCellFree(cx, cy, w, h, ignoreTile, -1))
+            return false
+        for (var r = cy; r < cy + h; ++r) {
+            if (groupUsesRow(r, -1))
+                return false
+        }
+        return true
+    }
+
+    // Placement check for group headers: the whole target row must be free
+    // of tiles (the header itself may share a row only with other headers).
+    function isCellFreeForGroup(cx, cy, w, h, ignoreGroup) {
+        if (ignoreGroup === undefined)
+            ignoreGroup = -1
+        if (!isCellFree(cx, cy, w, h, -1, ignoreGroup))
+            return false
+        for (var r = cy; r < cy + h; ++r) {
+            if (tileUsesRow(r, -1))
+                return false
+        }
+        return true
+    }
+
+    // First top-left free position for a tile footprint, or null when full.
+    function findFreeTileCell(w, h, ignoreTile) {
+        if (ignoreTile === undefined)
+            ignoreTile = -1
+        for (var r = 0; r < root.gridRows; ++r) {
+            for (var c = 0; c + w <= root.columns; ++c) {
+                if (isCellFreeForTile(c, r, w, h, ignoreTile))
+                    return { x: c, y: r }
+            }
+        }
+        return null
+    }
+
+    // First row with no tile in it that also has a free groupWidth slot.
+    function findFreeGroupCell(ignoreGroup) {
+        if (ignoreGroup === undefined)
+            ignoreGroup = -1
+        for (var r = 0; r < root.gridRows; ++r) {
+            if (tileUsesRow(r, -1))
+                continue
+            for (var c = 0; c + root.groupWidth <= root.columns; ++c) {
+                if (isCellFreeForGroup(c, r, root.groupWidth, 1, ignoreGroup))
+                    return { x: c, y: r }
+            }
+        }
+        return null
+    }
+
+    // Raw footprint-only search. Tile and group placements must use the
+    // row-aware findFreeTileCell()/findFreeGroupCell() helpers above.
     function findFreeCell(w, h, ignoreTile, ignoreGroup) {
         if (ignoreTile === undefined)
             ignoreTile = -1
@@ -303,7 +391,7 @@ PlasmoidItem {
     // ── Mutations ────────────────────────────────────────────────────────
     function addTile(appId, name, icon, size) {
         var w = size === "medium" ? 2 : 1
-        var pos = findFreeCell(w, w, -1)
+        var pos = findFreeTileCell(w, w, -1)
         tilesModel.append({
             appId: appId, name: name, icon: icon || "",
             size: size === "medium" ? "medium" : "small",
@@ -329,9 +417,9 @@ PlasmoidItem {
         var w = newSize === "medium" ? 2 : 1
         var cx = Math.min(t.cellX, root.columns - w)
         var cy = Math.min(t.cellY, root.gridRows - w)
-        if (!isCellFree(cx, cy, w, w, index)) {
+        if (!isCellFreeForTile(cx, cy, w, w, index)) {
             // No room at the current spot — fall back to any free cell.
-            var pos = findFreeCell(w, w, index)
+            var pos = findFreeTileCell(w, w, index)
             if (!pos)
                 return   // board is full for this size: keep as-is
             cx = pos.x
@@ -354,7 +442,7 @@ PlasmoidItem {
         var w = t.cellW, h = t.cellH
         cellX = Math.max(0, Math.min(cellX, root.columns - w))
         cellY = Math.max(0, Math.min(cellY, root.gridRows - h))
-        if (!isCellFree(cellX, cellY, w, h, index))
+        if (!isCellFreeForTile(cellX, cellY, w, h, index))
             return
         tilesModel.setProperty(index, "cellX", cellX)
         tilesModel.setProperty(index, "cellY", cellY)
@@ -368,9 +456,9 @@ PlasmoidItem {
 
     // ── Group mutations ──────────────────────────────────────────────────
     function addGroup() {
-        var pos = findFreeCell(root.groupWidth, 1, -1, -1)
+        var pos = findFreeGroupCell(-1)
         if (!pos)
-            return false   // no free 3-wide row: reject instead of overlapping
+            return false   // no tile-free row with a free 3-wide slot
         groupsModel.append({
             name: "分组 " + (groupsModel.count + 1),
             cellX: pos.x,
@@ -389,16 +477,9 @@ PlasmoidItem {
     function sanitizeGroups() {
         for (var i = 0; i < groupsModel.count; ++i) {
             var g = groupsModel.get(i)
-            var clash = false
-            for (var j = 0; j < tilesModel.count && !clash; ++j) {
-                var t = tilesModel.get(j)
-                if (g.cellX < t.cellX + t.cellW && g.cellX + g.cellW > t.cellX
-                        && g.cellY < t.cellY + t.cellH && g.cellY + g.cellH > t.cellY)
-                    clash = true
-            }
-            if (!clash)
+            if (isCellFreeForGroup(g.cellX, g.cellY, g.cellW, g.cellH, i))
                 continue
-            var pos = findFreeCell(root.groupWidth, 1, -1, i)
+            var pos = findFreeGroupCell(i)
             if (pos) {
                 groupsModel.setProperty(i, "cellX", pos.x)
                 groupsModel.setProperty(i, "cellY", pos.y)
@@ -431,7 +512,7 @@ PlasmoidItem {
         var w = g.cellW, h = g.cellH
         cellX = Math.max(0, Math.min(cellX, root.columns - w))
         cellY = Math.max(0, Math.min(cellY, root.gridRows - h))
-        if (!isCellFree(cellX, cellY, w, h, -1, index))
+        if (!isCellFreeForGroup(cellX, cellY, w, h, index))
             return
         groupsModel.setProperty(index, "cellX", cellX)
         groupsModel.setProperty(index, "cellY", cellY)

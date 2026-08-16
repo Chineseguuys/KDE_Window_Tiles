@@ -79,7 +79,9 @@ Item {
     readonly property int gridWidth: cols * cellSize + (cols - 1) * gap
     readonly property int gridHeight: Math.max(cellSize,
         rowTopPx(plasmoidRoot ? plasmoidRoot.gridRows : 0) - gap)
-    // The popup shows at most 6×6 cells; larger boards scroll in both axes.
+    // Preferred initial viewport: at most 6×6 cells. Larger boards still
+    // scroll, but gridScroll fills the popup height/width, so a taller or
+    // wider popup reveals more rows/columns instead of clipping them.
     readonly property int maxGridWidth: cellSize * 6 + gap * 5
     readonly property int maxGridHeight: cellSize * 6 + gap * 5
     readonly property int viewGridWidth: Math.min(gridWidth, maxGridWidth)
@@ -148,8 +150,9 @@ Item {
             right: parent.right
             leftMargin: pad
             rightMargin: pad
+            bottom: parent.bottom
+            bottomMargin: pad
         }
-        height: viewGridHeight
         contentWidth: gridWidth
         contentHeight: gridHeight
         clip: true
@@ -323,8 +326,8 @@ Item {
         dropIndicator.height = dragIsGroup ? headerRowHeight
                                            : d.h * cellSize + (d.h - 1) * gap
         dropOk = dragIsGroup
-            ? plasmoidRoot.isCellFree(col, row, d.w, d.h, -1, dragIndex)
-            : plasmoidRoot.isCellFree(col, row, d.w, d.h, dragIndex, -1)
+            ? plasmoidRoot.isCellFreeForGroup(col, row, d.w, d.h, dragIndex)
+            : plasmoidRoot.isCellFreeForTile(col, row, d.w, d.h, dragIndex)
     }
 
     function startDrag(index, tileItem, gridPos) {
