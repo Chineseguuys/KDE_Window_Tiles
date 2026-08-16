@@ -20,6 +20,7 @@ Item {
     property int tileIndex: -1
     property var popup: null
 
+    readonly property bool isSmall: model.size === "small"
     readonly property bool isMedium: model.size === "medium"
     property bool pressed: false
     property bool hovered: false
@@ -181,8 +182,10 @@ Item {
     }
 
     // ── Content ──────────────────────────────────────────────────────────
-    readonly property int iconDim: Math.round(Math.min(width, height) * (isMedium ? 0.45 : 0.5))
-    readonly property int labelHeight: Math.round(Kirigami.Units.gridUnit * (isMedium ? 1.5 : 1.1))
+    readonly property int iconDim: Math.round(Math.min(width, height)
+        * (isSmall ? 0.7 : (isMedium ? 0.45 : 0.5)))
+    readonly property int labelHeight: isSmall ? 0
+        : Math.round(Kirigami.Units.gridUnit * (isMedium ? 1.5 : 1.1))
     readonly property int iconTop: Math.round((height - iconDim - labelHeight) / 2)
 
     Kirigami.Icon {
@@ -197,6 +200,7 @@ Item {
 
     PlasmaComponents.Label {
         id: label
+        visible: !isSmall
         anchors {
             left: parent.left
             right: parent.right

@@ -33,9 +33,9 @@ Item {
 
     readonly property int pad: Kirigami.Units.mediumSpacing
     readonly property int headerHeight: Math.round(Kirigami.Units.gridUnit * 2)
-    readonly property int cellSize: plasmoidRoot ? plasmoidRoot.cellSize : 88
+    readonly property int colUnit: plasmoidRoot ? plasmoidRoot.colUnit : 44
     readonly property int gap: plasmoidRoot ? plasmoidRoot.gap : 6
-    readonly property int cols: plasmoidRoot ? plasmoidRoot.columns : 3
+    readonly property int cols: plasmoidRoot ? plasmoidRoot.gridColumns : 6
 
     // Vertical grid unit: one text-label height. The board is a uniform
     // rowUnit grid in the vertical direction; horizontal spacing keeps gap.
@@ -51,14 +51,13 @@ Item {
         return Math.max(0, Math.floor(y / rowUnit))
     }
 
-    readonly property int gridWidth: cols * cellSize + (cols - 1) * gap
-    readonly property int gridHeight: Math.max(cellSize,
+    readonly property int gridWidth: cols * colUnit + (cols - 1) * gap
+    readonly property int gridHeight: Math.max(colUnit * 2,
         (plasmoidRoot ? plasmoidRoot.gridRows : 0) * rowUnit)
-    // Preferred initial viewport: at most 6×6 cells. Larger boards still
-    // scroll, but gridScroll fills the popup height/width, so a taller or
-    // wider popup reveals more rows/columns instead of clipping them.
-    readonly property int maxGridWidth: cellSize * 6 + gap * 5
-    readonly property int maxGridHeight: cellSize * 6 + gap * 5
+    // Preferred initial viewport: at most 6×6 standard tiles. Larger boards
+    // still scroll, but gridScroll fills the popup height/width.
+    readonly property int maxGridWidth: colUnit * 12
+    readonly property int maxGridHeight: rowUnit * 24
     readonly property int viewGridWidth: Math.min(gridWidth, maxGridWidth)
     readonly property int viewGridHeight: Math.min(gridHeight, maxGridHeight)
 
@@ -144,9 +143,9 @@ Item {
             Repeater {
                 model: plasmoidRoot.groups
                 delegate: GroupLabel {
-                    x: model.cellX * (cellSize + gap)
+                    x: model.cellX * (colUnit + gap)
                     y: tilePopup.rowTopPx(model.cellY)
-                    width: model.cellW * cellSize + (model.cellW - 1) * gap
+                    width: model.cellW * colUnit + (model.cellW - 1) * gap
                     height: tilePopup.rowUnit
                     groupIndex: index
                     popup: tilePopup
@@ -156,9 +155,9 @@ Item {
             Repeater {
                 model: plasmoidRoot.tiles
                 delegate: Tile {
-                    x: model.cellX * (cellSize + gap)
+                    x: model.cellX * (colUnit + gap)
                     y: tilePopup.rowTopPx(model.cellY)
-                    width: model.cellW * cellSize + (model.cellW - 1) * gap
+                    width: model.cellW * colUnit + (model.cellW - 1) * gap
                     height: model.cellH * rowUnit
                     tileIndex: index
                     popup: tilePopup
@@ -238,10 +237,15 @@ Item {
         PlasmaComponents.MenuItem {
             text: {
                 if (tileMenu.targetIndex >= 0 && plasmoidRoot
-                        && tileMenu.targetIndex < plasmoidRoot.tiles.count
-                        && plasmoidRoot.tiles.get(tileMenu.targetIndex).size === "medium")
-                    return "调整为标准大小"
-                return "调整为中等大小"
+                        && tileMenu.targetIndex < plasmoidRoot.tiles.count) {
+                    var s = plasmoidRoot.tiles.get(tileMenu.targetIndex).size
+                    if (s === "small")
+                        return "调整为标准大小"
+                    if (s === "standard")
+                        return "调整为中等大小"
+                    return "调整为小尺寸"
+                }
+                return "调整大小"
             }
             icon.name: "zoom-fit-best"
             onTriggered: {
@@ -292,12 +296,12 @@ Item {
         if (!dragProxy.visible || dragIndex < 0)
             return
         var d = dragCellSize()
-        var stepX = cellSize + gap
+        var stepX = colUnit + gap
         var col = Math.max(0, Math.min(Math.floor(dragProxy.x / stepX), cols - d.w))
         var row = Math.max(0, Math.min(rowAtY(dragProxy.y), (plasmoidRoot.gridRows || 1) - d.h))
         dropIndicator.x = col * stepX
         dropIndicator.y = rowTopPx(row)
-        dropIndicator.width = d.w * cellSize + (d.w - 1) * gap
+        dropIndicator.width = d.w * colUnit + (d.w - 1) * gap
         dropIndicator.height = dragIsGroup ? rowUnit : d.h * rowUnit
         dropOk = dragIsGroup
             ? plasmoidRoot.isCellFree(col, row, d.w, d.h, -1, dragIndex)
@@ -355,7 +359,7 @@ Item {
     }
 
     function snapGhostToCursor(gridPos, wCells, hCells) {
-        var stepX = cellSize + gap
+        var stepX = colUnit + gap
         var col = Math.floor((gridPos.x - dragProxy.width / 2) / stepX)
         var row = rowAtY(gridPos.y - dragProxy.height / 2)
         col = Math.max(0, Math.min(col, cols - wCells))
@@ -376,7 +380,7 @@ Item {
         gridScroll.interactive = true
         if (draggingTile)
             draggingTile.opacity = 1.0
-        var stepX = cellSize + gap
+        var stepX = colUnit + gap
         var col = Math.floor(dragProxy.x / stepX)
         var row = rowAtY(dragProxy.y)
         dragProxy.visible = false
@@ -442,7 +446,7 @@ Item {
 
     // ── App picker action ────────────────────────────────────────────────
     function pickApp(appId, name, icon) {
-        if (plasmoidRoot.addTile(appId, name, icon || "", "small"))
+        if (plasmoidRoot.addTile(appId, name, icon || "", "standard"))
             showPicker = false
     }
 }
