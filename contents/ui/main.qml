@@ -37,9 +37,8 @@ PlasmoidItem {
     property alias tiles: tilesModel
 
     // ── Group headers ────────────────────────────────────────────────────
-    // Roles: name, cellX, cellY, cellW (groupWidth), cellH (1).
-    // A header reserves one full board row so the cell-snap layout stays
-    // intact; the text itself renders in the upper part of that row.
+    // Roles: name, cellX (tile-width units), cellY (rowUnit units),
+    // cellW (groupWidth), cellH (1 rowUnit tall).
     ListModel {
         id: groupsModel
     }
@@ -47,14 +46,18 @@ PlasmoidItem {
 
     // ── Layout metrics (theme-relative) ──────────────────────────────────
     readonly property int columns: Math.min(20, Math.max(2, Number(Plasmoid.configuration.columns) || 4))
-    readonly property int cellSize: Math.round(Kirigami.Units.gridUnit * 5)
+    // Vertical grid unit: one text-label height. Standard tiles are 4 units
+    // wide and 4 units tall (square); medium tiles are 8×8.
+    readonly property int rowUnit: Math.round(Kirigami.Units.gridUnit * 1.6)
+    // Horizontal unit: one standard tile width = 4 row units.
+    readonly property int cellSize: rowUnit * 4
     readonly property int gap: Kirigami.Units.smallSpacing
 
-    // The tile board is a columns × gridRows grid (both configurable in the
-    // applet settings, up to 20×20). Every tile keeps its own cell position
-    // (free placement) — there is no automatic packing, so dragged tiles stay
-    // exactly where they are dropped.
-    readonly property int gridRows: Math.min(20, Math.max(2, Number(Plasmoid.configuration.rows) || 5))
+    // The board keeps `columns` (standard tile widths) and `tileRows`
+    // (standard tile rows) as user-facing settings; the vertical coordinate
+    // system is the fine-grained rowUnit grid, so gridRows = tileRows × 4.
+    readonly property int tileRows: Math.min(20, Math.max(2, Number(Plasmoid.configuration.rows) || 5))
+    readonly property int gridRows: tileRows * 4
 
     // Group headers span three standard tile widths (clamped to the board).
     readonly property int groupWidth: Math.min(3, columns)
@@ -156,6 +159,7 @@ PlasmoidItem {
             garr.push({ name: g.name, x: g.cellX, y: g.cellY })
         }
         Plasmoid.configuration.groupsJson = JSON.stringify(garr)
+        Plasmoid.configuration.schemaVersion = 2
 
         if (typeof Plasmoid.configuration.writeConfig === "function")
             Plasmoid.configuration.writeConfig()
@@ -164,6 +168,10 @@ PlasmoidItem {
     function loadTiles() {
         tilesModel.clear()
         groupsModel.clear()
+
+        // schemaVersion 1 stored cellY in "standard tile row" units; version 2
+        // stores it in fine-grained rowUnit units. Migrate once by ×4.
+        var legacy = (Number(Plasmoid.configuration.schemaVersion) || 0) < 2
 
         var arr = [], garr = []
         try {
@@ -177,13 +185,19 @@ PlasmoidItem {
                 garr = parsedG
         } catch (e) { garr = [] }
 
+        function savedY(value) {
+            if (typeof value !== "number")
+                return -1
+            return legacy ? value * 4 : value
+        }
+
         // Groups first, with their persisted positions (-1 when missing).
         for (var gi = 0; gi < garr.length; ++gi) {
             var g = garr[gi]
             groupsModel.append({
                 name: String(g.name || "分组"),
                 cellX: typeof g.x === "number" ? g.x : -1,
-                cellY: typeof g.y === "number" ? g.y : -1,
+                cellY: savedY(g.y),
                 cellW: root.groupWidth, cellH: 1
             })
         }
@@ -198,8 +212,8 @@ PlasmoidItem {
                 icon: String(t.icon || ""),
                 size: size,
                 cellX: typeof t.x === "number" ? t.x : -1,
-                cellY: typeof t.y === "number" ? t.y : -1,
-                cellW: w, cellH: w
+                cellY: savedY(t.y),
+                cellW: w, cellH: w * 4
             })
         }
 
@@ -207,7 +221,7 @@ PlasmoidItem {
         for (var gj = 0; gj < groupsModel.count; ++gj) {
             var ge = groupsModel.get(gj)
             if (ge.cellX < 0 || ge.cellY < 0) {
-                var gp = findFreeGroupCell(gj)
+                var gp = findFreeCell(root.groupWidth, 1, -1, gj)
                 groupsModel.setProperty(gj, "cellX", gp ? gp.x : 0)
                 groupsModel.setProperty(gj, "cellY", gp ? gp.y : 0)
             }
@@ -215,13 +229,15 @@ PlasmoidItem {
         for (var j = 0; j < tilesModel.count; ++j) {
             var entry = tilesModel.get(j)
             if (entry.cellX < 0 || entry.cellY < 0) {
-                var pos = findFreeTileCell(entry.cellW, entry.cellH, j)
+                var pos = findFreeCell(entry.cellW, entry.cellH, j, -1)
                 tilesModel.setProperty(j, "cellX", pos ? pos.x : 0)
                 tilesModel.setProperty(j, "cellY", pos ? pos.y : 0)
             }
         }
         normalizePositions()
         sanitizeGroups()
+        if (legacy)
+            persist()
     }
 
     // ── Free-placement helpers ───────────────────────────────────────────
@@ -230,12 +246,13 @@ PlasmoidItem {
         for (var i = 0; i < tilesModel.count; ++i) {
             var medium = tilesModel.get(i).size === "medium"
             var w = medium ? 2 : 1
+            var h = w * 4
             tilesModel.setProperty(i, "cellW", w)
-            tilesModel.setProperty(i, "cellH", w)
+            tilesModel.setProperty(i, "cellH", h)
             tilesModel.setProperty(i, "cellX",
                 Math.max(0, Math.min(tilesModel.get(i).cellX, root.columns - w)))
             tilesModel.setProperty(i, "cellY",
-                Math.max(0, Math.min(tilesModel.get(i).cellY, root.gridRows - w)))
+                Math.max(0, Math.min(tilesModel.get(i).cellY, root.gridRows - h)))
         }
         for (var g = 0; g < groupsModel.count; ++g) {
             var gr = groupsModel.get(g)
@@ -285,95 +302,8 @@ PlasmoidItem {
             && !groupOverlaps(cx, cy, w, h, ignoreGroup)
     }
 
-    // A group header row is rendered as a thin strip. Therefore the layout
-    // invariant is stronger than simple rectangle overlap: a header and any
-    // tile must never share a row (including a medium tile that spans into
-    // the header row), otherwise the full-height tile is drawn in a compressed
-    // row and overlaps the tiles below.
-    function tileUsesRow(row, ignoreTile) {
-        for (var i = 0; i < tilesModel.count; ++i) {
-            if (i === ignoreTile)
-                continue
-            var t = tilesModel.get(i)
-            if (t.cellX < 0 || t.cellY < 0)
-                continue
-            if (t.cellY <= row && row < t.cellY + t.cellH)
-                return true
-        }
-        return false
-    }
-
-    function groupUsesRow(row, ignoreGroup) {
-        for (var i = 0; i < groupsModel.count; ++i) {
-            if (i === ignoreGroup)
-                continue
-            var g = groupsModel.get(i)
-            if (g.cellX < 0 || g.cellY < 0)
-                continue
-            if (g.cellY === row)
-                return true
-        }
-        return false
-    }
-
-    // Placement check for tiles: no group may exist on any row touched by
-    // the tile, because every group row is rendered at headerRowHeight.
-    function isCellFreeForTile(cx, cy, w, h, ignoreTile) {
-        if (ignoreTile === undefined)
-            ignoreTile = -1
-        if (!isCellFree(cx, cy, w, h, ignoreTile, -1))
-            return false
-        for (var r = cy; r < cy + h; ++r) {
-            if (groupUsesRow(r, -1))
-                return false
-        }
-        return true
-    }
-
-    // Placement check for group headers: the whole target row must be free
-    // of tiles (the header itself may share a row only with other headers).
-    function isCellFreeForGroup(cx, cy, w, h, ignoreGroup) {
-        if (ignoreGroup === undefined)
-            ignoreGroup = -1
-        if (!isCellFree(cx, cy, w, h, -1, ignoreGroup))
-            return false
-        for (var r = cy; r < cy + h; ++r) {
-            if (tileUsesRow(r, -1))
-                return false
-        }
-        return true
-    }
-
-    // First top-left free position for a tile footprint, or null when full.
-    function findFreeTileCell(w, h, ignoreTile) {
-        if (ignoreTile === undefined)
-            ignoreTile = -1
-        for (var r = 0; r < root.gridRows; ++r) {
-            for (var c = 0; c + w <= root.columns; ++c) {
-                if (isCellFreeForTile(c, r, w, h, ignoreTile))
-                    return { x: c, y: r }
-            }
-        }
-        return null
-    }
-
-    // First row with no tile in it that also has a free groupWidth slot.
-    function findFreeGroupCell(ignoreGroup) {
-        if (ignoreGroup === undefined)
-            ignoreGroup = -1
-        for (var r = 0; r < root.gridRows; ++r) {
-            if (tileUsesRow(r, -1))
-                continue
-            for (var c = 0; c + root.groupWidth <= root.columns; ++c) {
-                if (isCellFreeForGroup(c, r, root.groupWidth, 1, ignoreGroup))
-                    return { x: c, y: r }
-            }
-        }
-        return null
-    }
-
-    // Raw footprint-only search. Tile and group placements must use the
-    // row-aware findFreeTileCell()/findFreeGroupCell() helpers above.
+    // First top-left free position for a w×h footprint, or null when full.
+    // `w` is in tile-width units, `h` is in rowUnit units.
     function findFreeCell(w, h, ignoreTile, ignoreGroup) {
         if (ignoreTile === undefined)
             ignoreTile = -1
@@ -391,15 +321,19 @@ PlasmoidItem {
     // ── Mutations ────────────────────────────────────────────────────────
     function addTile(appId, name, icon, size) {
         var w = size === "medium" ? 2 : 1
-        var pos = findFreeTileCell(w, w, -1)
+        var h = w * 4
+        var pos = findFreeCell(w, h, -1, -1)
+        if (!pos)
+            return false   // board is full: reject instead of overlapping
         tilesModel.append({
             appId: appId, name: name, icon: icon || "",
             size: size === "medium" ? "medium" : "small",
-            cellX: pos ? pos.x : 0,
-            cellY: pos ? pos.y : 0,
-            cellW: w, cellH: w
+            cellX: pos.x,
+            cellY: pos.y,
+            cellW: w, cellH: h
         })
         persist()
+        return true
     }
 
     function removeTile(index) {
@@ -415,11 +349,12 @@ PlasmoidItem {
         var t = tilesModel.get(index)
         var newSize = t.size === "medium" ? "small" : "medium"
         var w = newSize === "medium" ? 2 : 1
+        var h = w * 4
         var cx = Math.min(t.cellX, root.columns - w)
-        var cy = Math.min(t.cellY, root.gridRows - w)
-        if (!isCellFreeForTile(cx, cy, w, w, index)) {
+        var cy = Math.min(t.cellY, root.gridRows - h)
+        if (!isCellFree(cx, cy, w, h, index, -1)) {
             // No room at the current spot — fall back to any free cell.
-            var pos = findFreeTileCell(w, w, index)
+            var pos = findFreeCell(w, h, index, -1)
             if (!pos)
                 return   // board is full for this size: keep as-is
             cx = pos.x
@@ -427,7 +362,7 @@ PlasmoidItem {
         }
         tilesModel.setProperty(index, "size", newSize)
         tilesModel.setProperty(index, "cellW", w)
-        tilesModel.setProperty(index, "cellH", w)
+        tilesModel.setProperty(index, "cellH", h)
         tilesModel.setProperty(index, "cellX", cx)
         tilesModel.setProperty(index, "cellY", cy)
         persist()
@@ -442,7 +377,7 @@ PlasmoidItem {
         var w = t.cellW, h = t.cellH
         cellX = Math.max(0, Math.min(cellX, root.columns - w))
         cellY = Math.max(0, Math.min(cellY, root.gridRows - h))
-        if (!isCellFreeForTile(cellX, cellY, w, h, index))
+        if (!isCellFree(cellX, cellY, w, h, index, -1))
             return
         tilesModel.setProperty(index, "cellX", cellX)
         tilesModel.setProperty(index, "cellY", cellY)
@@ -456,9 +391,9 @@ PlasmoidItem {
 
     // ── Group mutations ──────────────────────────────────────────────────
     function addGroup() {
-        var pos = findFreeGroupCell(-1)
+        var pos = findFreeCell(root.groupWidth, 1, -1, -1)
         if (!pos)
-            return false   // no tile-free row with a free 3-wide slot
+            return false   // no free 3-wide slot
         groupsModel.append({
             name: "分组 " + (groupsModel.count + 1),
             cellX: pos.x,
@@ -469,17 +404,15 @@ PlasmoidItem {
         return true
     }
 
-    // Keep the "headers never share a row with tiles" invariant. A header row
-    // is rendered as a thin strip, so a header landing on an occupied row
-    // would visually crush the tiles around it. Used after loading legacy
-    // data or clamping on board resize: conflicting headers are moved to a
-    // free row, or dropped when the board has no room.
+    // Keep headers and tiles from overlapping after loading legacy data or
+    // clamping on board resize: conflicting headers are moved to a free slot,
+    // or dropped when the board has no room.
     function sanitizeGroups() {
         for (var i = 0; i < groupsModel.count; ++i) {
             var g = groupsModel.get(i)
-            if (isCellFreeForGroup(g.cellX, g.cellY, g.cellW, g.cellH, i))
+            if (isCellFree(g.cellX, g.cellY, g.cellW, g.cellH, -1, i))
                 continue
-            var pos = findFreeGroupCell(i)
+            var pos = findFreeCell(root.groupWidth, 1, -1, i)
             if (pos) {
                 groupsModel.setProperty(i, "cellX", pos.x)
                 groupsModel.setProperty(i, "cellY", pos.y)
@@ -512,7 +445,7 @@ PlasmoidItem {
         var w = g.cellW, h = g.cellH
         cellX = Math.max(0, Math.min(cellX, root.columns - w))
         cellY = Math.max(0, Math.min(cellY, root.gridRows - h))
-        if (!isCellFreeForGroup(cellX, cellY, w, h, index))
+        if (!isCellFree(cellX, cellY, w, h, -1, index))
             return
         groupsModel.setProperty(index, "cellX", cellX)
         groupsModel.setProperty(index, "cellY", cellY)

@@ -26,5 +26,9 @@
       <min>2</min>
       <max>20</max>
     </entry>
+    <!-- 1 = legacy tile-row cellY; 2 = fine-grained rowUnit cellY. -->
+    <entry name="schemaVersion" type="Int">
+      <default>1</default>
+    </entry>
   </group>
 </kcfg>
