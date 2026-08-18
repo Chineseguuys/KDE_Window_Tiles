@@ -234,23 +234,46 @@ Item {
         id: tileMenu
         property int targetIndex: -1
 
+        function sizeLabel(size) {
+            if (size === "small")
+                return "调整为小尺寸"
+            if (size === "medium")
+                return "调整为中等大小"
+            if (size === "standard")
+                return "调整为标准大小"
+            return ""
+        }
+        function sizeIcon(size) {
+            if (size === "small")
+                return "zoom-out"
+            if (size === "medium")
+                return "zoom-in"
+            return "zoom-fit-best"
+        }
+
+        // Both other sizes, populated by openTileMenu() before showing.
         PlasmaComponents.MenuItem {
-            text: {
-                if (tileMenu.targetIndex >= 0 && plasmoidRoot
-                        && tileMenu.targetIndex < plasmoidRoot.tiles.count) {
-                    var s = plasmoidRoot.tiles.get(tileMenu.targetIndex).size
-                    if (s === "small")
-                        return "调整为标准大小"
-                    if (s === "standard")
-                        return "调整为中等大小"
-                    return "调整为小尺寸"
-                }
-                return "调整大小"
-            }
-            icon.name: "zoom-fit-best"
+            id: sizeMenuItemA
+            property string targetSize: ""
+            text: tileMenu.sizeLabel(targetSize)
+            icon.name: tileMenu.sizeIcon(targetSize)
+            visible: targetSize !== ""
             onTriggered: {
-                if (tileMenu.targetIndex >= 0)
-                    plasmoidRoot.toggleTileSize(tileMenu.targetIndex)
+                if (tileMenu.targetIndex >= 0 && targetSize !== "")
+                    plasmoidRoot.setTileSize(tileMenu.targetIndex, targetSize)
+                tileMenu.targetIndex = -1
+            }
+        }
+
+        PlasmaComponents.MenuItem {
+            id: sizeMenuItemB
+            property string targetSize: ""
+            text: tileMenu.sizeLabel(targetSize)
+            icon.name: tileMenu.sizeIcon(targetSize)
+            visible: targetSize !== ""
+            onTriggered: {
+                if (tileMenu.targetIndex >= 0 && targetSize !== "")
+                    plasmoidRoot.setTileSize(tileMenu.targetIndex, targetSize)
                 tileMenu.targetIndex = -1
             }
         }
@@ -427,7 +450,19 @@ Item {
     }
 
     function openTileMenu(index) {
+        if (index < 0 || !plasmoidRoot || index >= plasmoidRoot.tiles.count)
+            return
         tileMenu.targetIndex = index
+        var current = plasmoidRoot.tiles.get(index).size
+        // The two other sizes, in a stable order.
+        var targets = []
+        var all = ["small", "standard", "medium"]
+        for (var i = 0; i < all.length; ++i) {
+            if (all[i] !== current)
+                targets.push(all[i])
+        }
+        sizeMenuItemA.targetSize = targets[0]
+        sizeMenuItemB.targetSize = targets[1]
         tileMenu.popup()
     }
 

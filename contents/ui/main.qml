@@ -383,11 +383,14 @@ PlasmoidItem {
         persist()
     }
 
-    function toggleTileSize(index) {
+    // Resize a tile to an explicit size (used by the right-click menu).
+    function setTileSize(index, size) {
         if (index < 0 || index >= tilesModel.count)
             return
+        var newSize = root.normalizeSize(size)
         var t = tilesModel.get(index)
-        var newSize = root.nextSize(t.size)
+        if (t.size === newSize)
+            return
         var m = root.sizeMetrics(newSize)
         var cx = Math.min(t.cellX, root.gridColumns - m.w)
         var cy = Math.min(t.cellY, root.gridRows - m.h)
@@ -405,6 +408,13 @@ PlasmoidItem {
         tilesModel.setProperty(index, "cellX", cx)
         tilesModel.setProperty(index, "cellY", cy)
         persist()
+    }
+
+    // Cycle to the next size (used by the hover action button).
+    function toggleTileSize(index) {
+        if (index < 0 || index >= tilesModel.count)
+            return
+        root.setTileSize(index, root.nextSize(tilesModel.get(index).size))
     }
 
     // Drop a tile at the given board cell. The move is rejected (the tile
